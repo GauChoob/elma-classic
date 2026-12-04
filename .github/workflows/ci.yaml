@@ -148,6 +148,7 @@ jobs:
         with:
           variant: sccache
           key: ${{ runner.os }}-${{ matrix.arch || 'default' }}
+          max-size: 500M
 
       - name: Set up Python
         uses: actions/setup-python@v6
