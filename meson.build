@@ -1,6 +1,19 @@
-project('elma', 'c', 'cpp', version: '1.4', meson_version: '>=1.2.0', default_options: ['cpp_std=c++20'])
+project('elma', 'c', 'cpp', version: '1.4.0.beta1', meson_version: '>=1.2.0', default_options: ['cpp_std=c++20'])
 
+version_parts = meson.project_version().split('.')
 add_project_arguments('-DELMA_VERSION="@0@"'.format(meson.project_version()), language: 'cpp')
+add_project_arguments('-DELMA_VERSION_MAJOR=@0@'.format(version_parts[0]), language: 'cpp')
+add_project_arguments('-DELMA_VERSION_MINOR=@0@'.format(version_parts[1]), language: 'cpp')
+add_project_arguments('-DELMA_VERSION_PATCH=@0@'.format(version_parts.get(2, 0)), language: 'cpp')
+beta = version_parts.get(3, '0')
+if beta.contains('beta0')
+    error('beta version cannot be 0')
+endif
+if beta != '0' and not beta.startswith('beta')
+    error('beta version must be in the format "beta1", "beta2", etc.')
+endif
+beta = beta.replace('beta', '')
+add_project_arguments('-DELMA_VERSION_BETA=@0@'.format(beta), language: 'cpp')
 
 if get_option('buildtype') == 'debug' or get_option('buildtype') == 'debugoptimized'
     add_project_arguments('-DDEBUG', language: 'cpp')
@@ -14,9 +27,12 @@ if get_option('curl_verbose') == true
     add_project_arguments('-DCURL_VERBOSE', language: 'cpp')
 endif
 
-elma_sources = files(
-    'src/api/api.cpp',
-    'src/api/curl_wrapper.cpp',
+cpp = meson.get_compiler('cpp')
+
+add_project_arguments('-DTHREADED_REPLAY_CACHE=' + (cpp.get_id() == 'emscripten' ? '0' : '1'), language: 'cpp')
+
+base_sources = files(
+    'src/box.cpp',
     'src/debug/profiler.cpp',
     'src/editor/canvas.cpp',
     'src/editor/dialog.cpp',
@@ -29,13 +45,16 @@ elma_sources = files(
     'src/eol/battle.cpp',
     'src/eol/checkpoint.cpp',
     'src/eol/checkpoint_json.cpp',
+    'src/eol/checkpoint_table.cpp',
     'src/eol/clickable.cpp',
     'src/eol/console.cpp',
     'src/eol/eol_table.cpp',
     'src/eol/eol.cpp',
+    'src/eol/help_table.cpp',
     'src/eol/kuski.cpp',
     'src/eol/settings.cpp',
     'src/eol/status_messages.cpp',
+    'src/eol/overlays.cpp',
     'src/game/camera.cpp',
     'src/game/driver.cpp',
     'src/game/fps.cpp',
@@ -52,7 +71,6 @@ elma_sources = files(
     'src/level/segments.cpp',
     'src/level/sprite.cpp',
     'src/log.cpp',
-    'src/main.cpp',
     'src/menu/ball_collision.cpp',
     'src/menu/ball_handler.cpp',
     'src/menu/ball.cpp',
@@ -97,14 +115,31 @@ elma_sources = files(
     'src/renderer/timer.cpp',
     'src/sound/engine.cpp',
     'src/sound/wav.cpp',
+    'src/systems_init.cpp',
     'src/util/file_iter.cpp',
+    'src/util/stopwatch.cpp',
     'src/util/util.cpp',
     'src/vect2.cpp',
 )
 
-inc = include_directories('include')
+if cpp.get_id() != 'emscripten'
+    base_sources += files(
+        'src/platform/native/api/api.cpp',
+        'src/platform/native/api/wrapper.cpp',
+    )
+else
+    base_sources += files(
+        'src/platform/emscripten/api/api.cpp',
+    )
+endif
 
-cpp = meson.get_compiler('cpp')
+elma_sources = base_sources + files(
+    'src/main.cpp',
+)
+
+elma_inc = include_directories('include')
+test_inc = include_directories('include', 'tests')
+
 link_args = []
 cpp_args = []
 deps = []
@@ -128,8 +163,18 @@ if cpp.get_id() == 'msvc'
         # Override windows subsystem entrypoint to main instead of WinMain
         link_args += ['/ENTRY:mainCRTStartup']
     endif
-else
+elif cpp.get_id() == 'clang'
     cpp_args += ['-Wno-deprecated-declarations', '-Wunreachable-code']
+elif cpp.get_id() == 'emscripten'
+    cpp_args += ['-sUSE_SDL=2']
+    link_args += ['-sUSE_SDL=2', '-ooutput.html', '--emrun', '--embed-file','../data@/', '-sENVIRONMENT=web', '-sALLOW_MEMORY_GROWTH', '-sASYNCIFY', '-sASYNCIFY_STACK_SIZE=16384', '-sDISABLE_EXCEPTION_CATCHING=0']
+    if get_option('buildtype') == 'debug' or get_option('buildtype') == 'debugoptimized'
+        cpp_args += ['-g']
+        link_args += ['-sEXCEPTION_DEBUG', '-g']
+    else
+        cpp_args += ['-O3', '-flto']
+        link_args += ['-flto', '-g2']
+    endif
 endif
 
 gl_dep = dependency('gl', required: true)
@@ -137,7 +182,8 @@ gl_dep = dependency('gl', required: true)
 libcurl_dep = dependency('libcurl',
     version : '>=8.12.1',
     include_type: 'system',
-    static: build_machine.system() == 'windows',
+    static: host_machine.system() == 'windows',
+    required: cpp.get_id() != 'emscripten',
     default_options: {
         # See meson_options.txt, meson.build, CURL-DISABLE.md and INSTALL-CMAKE.md in libcurl
         # See also https://curl.se/libcurl/c/curl_version_info.html
@@ -175,7 +221,7 @@ libcurl_dep = dependency('libcurl',
         'sha512_256': 'disabled', # only used in CURLAUTH_DIGEST
         'shuffle-dns': 'disabled', # CURLOPT_DNS_SHUFFLE_ADDRESSES
         'socketpair': 'enabled', # curl_multi_poll()
-        'sspi': build_machine.system() == 'windows' ? 'enabled' : 'disabled', # required for Schannel (SSL)
+        'sspi': host_machine.system() == 'windows' ? 'enabled' : 'disabled', # required for Schannel (SSL)
         'unixsockets': 'disabled', # CURLOPT_UNIX_SOCKET_PATH
         'verbose-strings': 'enabled', # Error messages
         'websockets': 'disabled', # API: Websocket
@@ -238,7 +284,8 @@ libcurl_dep = dependency('libcurl',
 nlohmann_json_dep = dependency('nlohmann_json')
 
 sdl2_dep = dependency('sdl2',
-    static: build_machine.system() == 'windows' or get_option('static_sdl'),
+    static: host_machine.system() == 'windows' or get_option('static_sdl'),
+    required: cpp.get_id() != 'emscripten',
     default_options: {
         # See this overview: https://wiki.libsdl.org/SDL3/QuickReference
         # Also see SDL's meson_options.txt
@@ -268,7 +315,7 @@ deps += [gl_dep, libcurl_dep, nlohmann_json_dep, sdl2_dep]
 executable(
     'elma',
     elma_sources,
-    include_directories: inc,
+    include_directories: elma_inc,
     cpp_args: cpp_args,
     link_args: link_args,
     dependencies: deps,
@@ -278,6 +325,13 @@ executable(
 clang_tidy = find_program('clang-tidy', 'clang-tidy-21', required: false)
 lint_files = run_command('git', '-C', meson.project_source_root(), 'ls-files', '*.cpp', '*.c', 'include/*.h', check: false)
 if clang_tidy.found() and lint_files.returncode() == 0
+    filtered_files = []
+    foreach f : lint_files.stdout().strip().split('\n')
+        if not f.contains('emscripten')
+            filtered_files += f
+        endif
+    endforeach
+
     clang_tidy_args = ['--allow-no-checks', '--warnings-as-errors=*', '-quiet', '-p', meson.project_build_root()]
 
     # clang-cl rejects the debug CRT together with -fsanitize=address, so
@@ -295,7 +349,7 @@ if clang_tidy.found() and lint_files.returncode() == 0
         endif
     endif
 
-    foreach f : lint_files.stdout().strip().split('\n')
+    foreach f : filtered_files
         test(
             f,
             clang_tidy,
@@ -305,6 +359,8 @@ if clang_tidy.found() and lint_files.returncode() == 0
         )
     endforeach
 endif
+
+# Test Suite
 
 python = import('python').find_installation()
 test(
@@ -317,3 +373,50 @@ test(
     )],
     suite: 'tests'
 )
+
+test_sources = base_sources + files(
+    'tests/main.cpp',
+    'tests/test_main.cpp',
+    'tests/test_menu_play.cpp',
+    'tests/test_util_util.cpp',
+)
+
+test_list = [
+    'test_main_internal_error',
+    'test_menu_play_format_rec_name',
+    'test_menu_play_update_top_ten',
+    'test_util_util_text_parse_ascii_digit',
+]
+
+test_macro = ''
+foreach test_name : test_list
+    test_macro += 'TEST(' + test_name + ');'
+endforeach
+
+test_conf = configuration_data()
+test_conf.set('MESON_TEST_LIST', test_macro)
+test_header = configure_file(
+    output: 'meson_test_list.h',
+    configuration: test_conf,
+)
+
+test_exec = executable(
+    'tests',
+    test_sources,
+    test_header,
+    include_directories: test_inc,
+    cpp_args: cpp_args,
+    link_args: link_args,
+    dependencies: deps,
+    win_subsystem: win_subsystem,
+    build_by_default: false,
+)
+
+foreach test_name : test_list
+    test(
+        test_name,
+        test_exec,
+        args: [test_name],
+        suite: 'tests',
+    )
+endforeach

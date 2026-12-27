@@ -3,7 +3,7 @@
 
 #include "eol/eol_types.h"
 #include "eol/kuski.h"
-#include "main.h"
+#include "util/util.h"
 #include <cstdint>
 #include <span>
 #include <string>
@@ -71,6 +71,8 @@ struct enter_level {
     const level* lev;
     const char* name;
     EnterMode mode;
+    driver* driv1;
+    driver* driv2;
 };
 
 struct exit_level {
@@ -92,6 +94,7 @@ struct spy_apple_data {
 };
 
 struct apple_taken {
+    motorst* mot;
     uint8_t apple_index;
     uint32_t num_apples;
 };
@@ -217,6 +220,10 @@ struct best_times_update {
     bool kuski_pr_separately;
     uint32_t kuski_pr_position;
     std::vector<best_times_entry> entries;
+};
+
+struct invalid_version {
+    std::string message;
 };
 
 #endif

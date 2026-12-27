@@ -4,6 +4,7 @@
 #include "eol/checkpoint.h"
 #include "eol/console.h"
 #include "eol/eol.h"
+#include "eol/overlays.h"
 #include "eol/settings.h"
 #include "eol/status_messages.h"
 #include "game/driver.h"
@@ -156,7 +157,7 @@ static bool handle_console_input() {
     return was_active;
 }
 
-static void latch_one_frame_brake(driver& driv) {
+static void latch_one_frame_brake(game_driver& driv) {
     if (was_game_key_just_pressed(driv.keys->one_frame_brake)) {
         driv.one_frame_brake_pending = true;
     }
@@ -204,7 +205,7 @@ static BikeState handle_object_interaction(driver& driv, int object_id) {
 }
 
 // Subframe physics calculation. Contains all the physics calculations except for bike turning
-static void physics_subframe(driver& driv, double time, double dt) {
+static void physics_subframe(game_driver& driv, double time, double dt) {
     motorst* mot = driv.mot;
     player_keys* keys = driv.keys;
     bike_metadata* metadata = &driv.meta;
@@ -343,72 +344,7 @@ static void physics_subframe(driver& driv, double time, double dt) {
     }
 }
 
-// The `rec` argument is only used for game play, not when playing a replay.
-static void update_bike_turn_phase(driver& driv, bool update_rec, double time, int flipped) {
-    turning_data* data = &driv.meta.bike_turning;
-
-    if (data->flipped != flipped) {
-        // New flip this frame
-        data->flipped = flipped;
-        data->turn_time = time;
-        if (update_rec) {
-            start_wav(WavEvent::Turn, 0.99);
-            driv.rec->store_event(time, WavEvent::Turn, 0.99, -1);
-        }
-    }
-
-    double turn_time = EolSettings->turn_time();
-    if (turn_time == 0.0) {
-        // Instant turn
-        data->turn_phase = 1.0;
-    } else {
-        data->turn_phase = (time - data->turn_time) / turn_time;
-        data->turn_phase = std::clamp(data->turn_phase, 0.0, 1.0);
-    }
-}
-
-static void update_camera_turn_phase(turning_data* data, double time, int flipped) {
-    double camera_flip_time = EolSettings->turn_time() + 0.15;
-    if (data->flipped != flipped) {
-        // New flip this frame
-        data->flipped = flipped;
-        double time_since_prev_turn = time - data->turn_time;
-        if (camera_flip_time > 0.0 && time_since_prev_turn < camera_flip_time) {
-            // If camera is mid-turn, calculate camera start time so it seamlessly continues from
-            // the mid-turn position
-            data->turn_time = time + time_since_prev_turn - camera_flip_time;
-        } else {
-            // Camera is not mid-turn, so just set the camera turn time normally
-            data->turn_time = time;
-        }
-    }
-
-    double elapsed_time = std::max(0.0, time - data->turn_time);
-    data->turn_phase = std::min(1.0, elapsed_time / camera_flip_time);
-    if (flipped) {
-        data->turn_phase = 1.0 - data->turn_phase;
-    }
-}
-
-static void update_graphical_metadata(driver& driv, bool update_rec, double time) {
-    motorst& mot = *driv.mot;
-    bike_metadata& metadata = driv.meta;
-
-    // Update bike turn data
-    update_bike_turn_phase(driv, update_rec, time, mot.flipped_bike);
-
-    // Update camera position
-    int flipped_camera = mot.flipped_bike;
-    if (mot.gravity_direction == MotorGravity::Up) {
-        flipped_camera = !flipped_camera;
-    }
-    update_camera_turn_phase(&metadata.camera_turning, time, flipped_camera);
-
-    // Update arm position
-    metadata.arm_position = std::max(0.0, 1.0 - (time - metadata.volt_time) / VoltDelay);
-}
-
-static void physics_frame_turn(driver& driv) {
+static void physics_frame_turn(game_driver& driv) {
     motorst* mot = driv.mot;
     player_keys* keys = driv.keys;
     bike_metadata* metadata = &driv.meta;
@@ -448,6 +384,10 @@ static void handle_eol_inputs() {
 
     if (was_game_key_just_pressed(EolSettings->shown_to_key())) {
         EolClient->cycle_shown_to();
+    }
+
+    if (was_game_key_just_pressed(EolSettings->help_key())) {
+        EolClient->cycle_help_table();
     }
 
     if (was_game_key_just_pressed(EolSettings->spy_next_kuski_key())) {
@@ -609,7 +549,10 @@ static void handle_mouse() {
         // Click on something
         int dist = std::numeric_limits<int>::max();
         clickable* closest = nullptr;
-        Checkpoints->get_closest(pos, dist, closest);
+        overlays::get_closest(pos, dist, closest);
+        if (!closest) {
+            Checkpoints->get_closest(pos, dist, closest);
+        }
         if (closest) {
             if (input.left_click) {
                 closest->left_clicked(pos);
@@ -651,15 +594,18 @@ bool configure_game() {
     if (is_key_down(DIK_F2)) {
         map_viewer = true;
         checkpoints::Editor = true;
-        StatusMessages->add("Checkpoint editor enabled: click to add checkpoints");
+        overlays::Editor = true;
+        StatusMessages->add(std::format("Checkpoint editor enabled: press {} for help",
+                                        dik_to_string(EolSettings->help_key())));
     } else {
         checkpoints::Editor = false;
+        overlays::Editor = false;
     }
     return map_viewer;
 }
 
 // Common setup function
-static void setup_gameloop(const char* filename) {
+static void setup_gameloop(const char* filename, GameLoop loop) {
     reload_graphic_assets();
 
     load_best_time(filename, Single);
@@ -685,7 +631,7 @@ static void setup_gameloop(const char* filename) {
 
     OutOfBounds = false;
 
-    Checkpoints->setup();
+    Checkpoints->setup(loop == GameLoop::Replay);
 
     Lgr->pal->set();
 }
@@ -697,6 +643,9 @@ static void cleanup_game_loop() {
     abort_mouse();
 
     Checkpoints->save_json();
+
+    checkpoints::Editor = false;
+    overlays::Editor = false;
 }
 
 int WhoDiedFirst = 0;
@@ -732,7 +681,7 @@ int game_loop(const char* filename, CameraMode camera_mode) {
 
     MultiplayerRec = Single ? 0 : 1;
 
-    setup_gameloop(filename);
+    setup_gameloop(filename, GameLoop::Game);
 
     double time = 0.0;
     reset_event_buffer();
@@ -743,9 +692,6 @@ int game_loop(const char* filename, CameraMode camera_mode) {
     } else if (camera_mode == CameraMode::MapViewer) {
         mode = EnterMode::Spy;
     }
-    if (Single) {
-        EolClient->enter_level(filename, Level, mode);
-    }
 
     BattleRunCripples.reset();
     if (Single && camera_mode != CameraMode::MapViewer) {
@@ -755,12 +701,16 @@ int game_loop(const char* filename, CameraMode camera_mode) {
 
     pacer::reset();
 
-    driver driv1(Motor1, Rec1, &State->keys1);
-    driver driv2(Motor2, Rec2, &State->keys2);
+    game_driver driv1(Motor1, Rec1, &State->keys1);
+    game_driver driv2(Motor2, Rec2, &State->keys2);
     driv1.stats.drunk = driv2.stats.drunk = active_cripples() & BattleAttributes::Drunk;
 
     camera current_camera(camera_mode, false, State);
     current_camera.init_freecam(Level, Motor1);
+
+    if (Single) {
+        EolClient->enter_level(filename, Level, mode, &driv1, &driv2);
+    }
 
     sound_init();
     // Stay muted if no bike is visible.
@@ -907,9 +857,9 @@ int game_loop(const char* filename, CameraMode camera_mode) {
         }
 
         // Turn phase and arm position
-        update_graphical_metadata(driv1, true, time);
+        driv1.update_graphical_metadata(true, time);
         if (!Single) {
-            update_graphical_metadata(driv2, true, time);
+            driv2.update_graphical_metadata(true, time);
         }
         EolClient->update_spy_kuskis();
 
@@ -951,7 +901,7 @@ int game_loop(const char* filename, CameraMode camera_mode) {
     }
 }
 
-static void reverse_events(driver& driv, double time) {
+static void reverse_events(replay_driver& driv, double time) {
     motorst* mot = driv.mot;
     recorder* rec = driv.rec;
 
@@ -975,7 +925,7 @@ static void reverse_events(driver& driv, double time) {
 
 // During rewind, compute animation state from the recorder's event list
 // instead of relying on the forward-only state machine.
-static void rewind_override_animations(driver& driv, double time) {
+static void rewind_override_animations(replay_driver& driv, double time) {
     bike_metadata* metadata = &driv.meta;
     motorst* mot = driv.mot;
     recorder* rec = driv.rec;
@@ -995,13 +945,13 @@ static void rewind_override_animations(driver& driv, double time) {
 }
 
 // Load replay data (instead of simulating bike physics)
-static bool replay_frame(driver& driv, double time) {
+static void replay_frame(replay_driver& driv, double time) {
     motorst* mot = driv.mot;
     bike_metadata* metadata = &driv.meta;
     recorder* rec = driv.rec;
 
     // Load replay data
-    bool alive = rec->recall_frame(mot, time, &driv.sound);
+    driv.dead = !rec->recall_frame(mot, time, &driv.sound);
     set_head_position(mot);
 
     // Update checkpoints
@@ -1028,17 +978,10 @@ static bool replay_frame(driver& driv, double time) {
             }
         }
     }
-    return alive;
 }
 
-static void sync_replay_death(driver& driv, bool finished, bool is_motor1) {
-    if (driv.dead == finished) {
-        return;
-    }
-
-    driv.dead = finished;
-
-    if (finished) {
+static void sync_replay_motor_sound(driver& driv, bool is_motor1) {
+    if (driv.dead) {
         stop_motor_sound(is_motor1);
     } else {
         start_motor_sound(is_motor1);
@@ -1071,15 +1014,13 @@ int replay_loop(const char* filename, bool restore_player_visibility) {
     FlagTag = Rec1->flagtag();
     ExitHidden = !Single && FlagTag;
 
-    setup_gameloop(filename);
+    setup_gameloop(filename, GameLoop::Replay);
 
     reset_event_buffer();
     stopwatch_reset();
 
-    EolClient->enter_level(filename, Level, EnterMode::Replay);
-
-    driver driv1(Motor1, Rec1, &State->keys1);
-    driver driv2(Motor2, Rec2, &State->keys2);
+    replay_driver driv1(Motor1, Rec1);
+    replay_driver driv2(Motor2, Rec2);
 
     camera current_camera(CameraMode::Normal, true, State);
     current_camera.player2.draw_view = !MergedRec;
@@ -1087,6 +1028,8 @@ int replay_loop(const char* filename, bool restore_player_visibility) {
         current_camera.player1.draw_view = PreviousReplayDrawView1;
         current_camera.player2.draw_view = PreviousReplayDrawView2;
     }
+
+    EolClient->enter_level(filename, Level, EnterMode::Replay, &driv1, &driv2);
 
     sound_init();
     Mute = false;
@@ -1143,10 +1086,9 @@ int replay_loop(const char* filename, bool restore_player_visibility) {
         current_camera.update_view_settings(Single);
 
         // Load replay data
-        bool finished1 = !replay_frame(driv1, time);
-        bool finished2 = false;
+        replay_frame(driv1, time);
         if (!Single) {
-            finished2 = !replay_frame(driv2, time);
+            replay_frame(driv2, time);
         }
 
         // Reverse events if rewinding
@@ -1159,13 +1101,13 @@ int replay_loop(const char* filename, bool restore_player_visibility) {
             }
         }
 
-        update_graphical_metadata(driv1, false, time);
+        driv1.update_graphical_metadata(false, time);
         if (!Single) {
-            update_graphical_metadata(driv2, false, time);
+            driv2.update_graphical_metadata(false, time);
         }
 
         // End of replay
-        if ((Single && finished1) || (!Single && finished1 && finished2)) {
+        if ((Single && driv1.dead) || (!Single && driv1.dead && driv2.dead)) {
             set_motor_frequency(true, 1.0, 0);
             set_motor_frequency(false, 1.0, 0);
             stop_motor_sound(true);
@@ -1184,8 +1126,8 @@ int replay_loop(const char* filename, bool restore_player_visibility) {
 
         // Death (or finish)
         if (!Single) {
-            sync_replay_death(driv1, finished1, true);
-            sync_replay_death(driv2, finished2, false);
+            sync_replay_motor_sound(driv1, true);
+            sync_replay_motor_sound(driv2, false);
 
             // Update flagtag time
             flagtag_replay(time);
@@ -1254,17 +1196,17 @@ void render_replay(const char* level_filename) {
     Single = !MultiplayerRec;
     FlagTag = Rec1->flagtag();
     ExitHidden = !Single && FlagTag;
-    setup_gameloop(level_filename);
-
-    EolClient->enter_level(level_filename, Level, EnterMode::Replay);
+    setup_gameloop(level_filename, GameLoop::Render);
 
     camera current_camera(CameraMode::Normal, true, State);
 
     VideoRecordingMode = true;
     VideoFrameIndex = 0;
 
-    driver driv1(Motor1, Rec1, &State->keys1);
-    driver driv2(Motor2, Rec2, &State->keys2);
+    replay_driver driv1(Motor1, Rec1);
+    replay_driver driv2(Motor2, Rec2);
+
+    EolClient->enter_level(level_filename, Level, EnterMode::Replay, &driv1, &driv2);
 
     fps::reset();
     while (true) {
@@ -1278,18 +1220,17 @@ void render_replay(const char* level_filename) {
 
         current_camera.update_view_settings(Single);
 
-        bool finished1 = !replay_frame(driv1, time);
-        bool finished2 = false;
+        replay_frame(driv1, time);
         if (!Single) {
-            finished2 = !replay_frame(driv2, time);
+            replay_frame(driv2, time);
         }
 
-        update_graphical_metadata(driv1, false, time);
+        driv1.update_graphical_metadata(false, time);
         if (!Single) {
-            update_graphical_metadata(driv2, false, time);
+            driv2.update_graphical_metadata(false, time);
         }
 
-        if ((Single && finished1) || (!Single && finished1 && finished2)) {
+        if ((Single && driv1.dead) || (!Single && driv1.dead && driv2.dead)) {
             break;
         }
 

@@ -32,6 +32,7 @@
 - When saving an internal replay, the internal number and name will be shown instead of QWQUU0XX.lev
 - !levinfo prints basic information about the current level
 - Save play is enabled for internal level 55 (More Levels)
+- Replay saving reminder feature is replaced with Replay autosave feature
 - F6 table title now shows the battle attributes Allow starter, Others Shown and Apple Bugs
 - Speedometer works in 2-player mode
 - Timer and minimap default visibility for player A may be toggled via Options
@@ -48,6 +49,14 @@
 - Significantly improved level and lgr loading speeds
 - Front grass in front of the bike is properly zoomed
 - Level filename may be shown while watching replays via Options
+
+### Checkpoints
+
+- Checkpoint editor has been reworked - use the mouse left/middle/right-click buttons to modify checkpoints
+- Open the Help dialog (Ctrl+F1) for more information on the checkpoint editor
+- Checkpoint lines can now be diagonal
+- Checkpoints are now stored in the checkpoints/ folder instead of in the settings file
+- Best times for each checkpoint are now persisted between sessions - right click on a checkpoint time to reset it
 
 ### Console and Shortcuts
 
@@ -144,6 +153,7 @@
 - Disallow duplicate players with identical names
 - Warn instead of crash when reaching the max number of players
 - When state.dat cannot be opened, show a dialog to give a second chance to save a run's time instead of freezing
+- In case of a time tie, the tenth entry in the top ten no longer gets overwritten by the most recent run
 
 ### Internal Editor
 

@@ -1,5 +1,6 @@
 #include "eol/settings.h"
 #include "editor/editor.h"
+#include "eol/checkpoint.h"
 #include "eol/eol.h"
 #include "game/state.h"
 #include "level/level.h"
@@ -20,6 +21,8 @@
 using json = nlohmann::ordered_json;
 
 #define SETTINGS_JSON "settings.json"
+
+eol_settings* EolSettings = nullptr;
 
 template <typename T> Default<T>::operator T() const { return value; }
 
@@ -55,10 +58,15 @@ template <typename T> void Clamp<T>::reset_to_default() {
 
 template struct Default<bool>;
 template struct Default<MapAlignment>;
+template struct Default<HorizontalAlign>;
+template struct Default<VerticalAlign>;
 template struct Default<RendererType>;
 template struct Default<FullscreenMode>;
 template struct Default<ChatVisibility>;
+template struct Default<CheckpointsEnabled>;
+template struct Default<CheckpointSpeed>;
 template struct Default<ShownTo>;
+template struct Default<AutoSaveReplay>;
 template struct Default<DikScancode>;
 template struct Default<combo_scancode>;
 template struct Default<std::string>;
@@ -207,6 +215,13 @@ void eol_settings::set_shown_to(ShownTo s) {
     }
 }
 
+void eol_settings::set_checkpoint_table_speed(CheckpointSpeed s) {
+    checkpoint_table_speed_ = s;
+    if (Checkpoints) {
+        Checkpoints->enumerate();
+    }
+}
+
 /*
  * This uses the nlohmann json library to (de)serialise `eol_settings` to json.
  *
@@ -272,6 +287,54 @@ void from_json(const json& j, eol_table::Align& a) {
         a = eol_table::Align::Center;
     } else if (j == "right") {
         a = eol_table::Align::Right;
+    }
+}
+
+void to_json(json& j, const HorizontalAlign& a) {
+    switch (a) {
+    case HorizontalAlign::Left:
+        j = "left";
+        break;
+    case HorizontalAlign::Center:
+        j = "center";
+        break;
+    case HorizontalAlign::Right:
+        j = "right";
+        break;
+    }
+}
+
+void from_json(const json& j, HorizontalAlign& a) {
+    if (j == "left") {
+        a = HorizontalAlign::Left;
+    } else if (j == "center") {
+        a = HorizontalAlign::Center;
+    } else if (j == "right") {
+        a = HorizontalAlign::Right;
+    }
+}
+
+void to_json(json& j, const VerticalAlign& a) {
+    switch (a) {
+    case VerticalAlign::Top:
+        j = "top";
+        break;
+    case VerticalAlign::Center:
+        j = "center";
+        break;
+    case VerticalAlign::Bottom:
+        j = "bottom";
+        break;
+    }
+}
+
+void from_json(const json& j, VerticalAlign& a) {
+    if (j == "top") {
+        a = VerticalAlign::Top;
+    } else if (j == "center") {
+        a = VerticalAlign::Center;
+    } else if (j == "bottom") {
+        a = VerticalAlign::Bottom;
     }
 }
 
@@ -348,6 +411,59 @@ void from_json(const json& j, ChatVisibility& c) {
     }
 }
 
+void to_json(json& j, const CheckpointsEnabled& a) {
+    switch (a) {
+    case CheckpointsEnabled::Never:
+        j = "never";
+        break;
+    case CheckpointsEnabled::OnlyLinear:
+        j = "no apples";
+        break;
+    case CheckpointsEnabled::BothIfLinear:
+        j = "if lines exist";
+        break;
+    case CheckpointsEnabled::Both:
+        j = "both";
+        break;
+    }
+}
+
+void from_json(const json& j, CheckpointsEnabled& a) {
+    if (j == "never") {
+        a = CheckpointsEnabled::Never;
+    } else if (j == "no apples") {
+        a = CheckpointsEnabled::OnlyLinear;
+    } else if (j == "if lines exist") {
+        a = CheckpointsEnabled::BothIfLinear;
+    } else if (j == "both") {
+        a = CheckpointsEnabled::Both;
+    }
+}
+
+void to_json(json& j, const CheckpointSpeed& a) {
+    switch (a) {
+    case CheckpointSpeed::Off:
+        j = "off";
+        break;
+    case CheckpointSpeed::IfSpeedometer:
+        j = "if speedometer";
+        break;
+    case CheckpointSpeed::On:
+        j = "on";
+        break;
+    }
+}
+
+void from_json(const json& j, CheckpointSpeed& a) {
+    if (j == "off") {
+        a = CheckpointSpeed::Off;
+    } else if (j == "if speedometer") {
+        a = CheckpointSpeed::IfSpeedometer;
+    } else if (j == "on") {
+        a = CheckpointSpeed::On;
+    }
+}
+
 void to_json(json& j, const ShownTo& h) {
     switch (h) {
     case ShownTo::Everyone:
@@ -371,6 +487,37 @@ void from_json(const json& j, ShownTo& h) {
         h = ShownTo::Nobody;
     } else {
         throw("[json.exception.type_error.302] (/shown_to) invalid value");
+    }
+}
+
+void to_json(json& j, const AutoSaveReplay& s) {
+    switch (s) {
+    case AutoSaveReplay::Never:
+        j = "never";
+        break;
+    case AutoSaveReplay::BestTime:
+        j = "best time";
+        break;
+    case AutoSaveReplay::TopTen:
+        j = "top ten";
+        break;
+    case AutoSaveReplay::Finished:
+        j = "finished";
+        break;
+    }
+}
+
+void from_json(const json& j, AutoSaveReplay& s) {
+    if (j == "never") {
+        s = AutoSaveReplay::Never;
+    } else if (j == "best time") {
+        s = AutoSaveReplay::BestTime;
+    } else if (j == "top ten") {
+        s = AutoSaveReplay::TopTen;
+    } else if (j == "finished") {
+        s = AutoSaveReplay::Finished;
+    } else {
+        throw("[json.exception.type_error.302] (/auto_save_replay) invalid value");
     }
 }
 
@@ -420,6 +567,7 @@ void from_json(const json& j, combo_scancode& r) { r = combo_scancode((unsigned 
                                                                                                    \
     JSON_FIELD(show_others_key)                                                                    \
     JSON_FIELD(shown_to_key)                                                                       \
+    JSON_FIELD(help_key)                                                                           \
     JSON_FIELD(spy_next_kuski_key)                                                                 \
     JSON_FIELD(spy_prev_kuski_key)                                                                 \
     JSON_FIELD(battle_queue_key)                                                                   \
@@ -512,7 +660,17 @@ void from_json(const json& j, combo_scancode& r) { r = combo_scancode((unsigned 
                                                                                                    \
     JSON_FIELD(table_alignment)                                                                    \
     JSON_FIELD(chat_visibility)                                                                    \
-    JSON_FIELD(shown_to)
+    JSON_FIELD(shown_to)                                                                           \
+    JSON_FIELD(automatically_save_replay)                                                          \
+                                                                                                   \
+    JSON_FIELD(checkpoints_enabled)                                                                \
+    JSON_FIELD(checkpoint_table_vertical_pos)                                                      \
+    JSON_FIELD(checkpoint_table_horizontal_pos)                                                    \
+    JSON_FIELD(checkpoint_table_dx)                                                                \
+    JSON_FIELD(checkpoint_table_dy)                                                                \
+    JSON_FIELD(checkpoint_table_height)                                                            \
+    JSON_FIELD(checkpoint_table_diff)                                                              \
+    JSON_FIELD(checkpoint_table_speed)
 
 #define JSON_FIELD(name)                                                                           \
     void eol_settings::persist_##name(decltype(eol_settings::name##_.value) v) {                   \
@@ -603,6 +761,7 @@ void eol_settings::reset_keys() {
 
     RESET_KEY(show_others_key);
     RESET_KEY(shown_to_key);
+    RESET_KEY(help_key);
     RESET_KEY(spy_next_kuski_key);
     RESET_KEY(spy_prev_kuski_key);
     RESET_KEY(battle_queue_key);

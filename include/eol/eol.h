@@ -58,12 +58,14 @@ class eol {
     void process(const restore_apple_battle_progress&);
     void process(const level_download&);
     void process(const battle_win_rec_download&);
+    void process(const invalid_version&);
 
     void download_level(std::string_view name);
     void download_battle_level();
     void download_battle_win_rec() { proto.send(battle_win_rec_download_request{}); }
 
-    void enter_level(const char* level_name, const level* lev, EnterMode mode);
+    void enter_level(const char* level_name, const level* lev, EnterMode mode, driver* driv1,
+                     driver* driv2);
     void exit_level(const driver& d, const level* lev, double time, int level_apple_count,
                     bool spying);
     void send_chat(std::string_view message);
@@ -91,13 +93,14 @@ class eol {
 
     bool bike_frozen_by_countdown() const;
 
-    void record_apple_taken(int object_index, int num_apples);
+    void record_apple_taken(motorst* mot, int object_index, int num_apples);
 
     void toggle_battle_results() { set_table(TableType::BattleResults); }
     void toggle_battle_queue() { set_table(TableType::BattleQueue); }
     void toggle_finished_times() { set_table(finished_times_table_type()); }
     void cycle_finished_times_filter();
     void clear_finished_times();
+    void cycle_help_table();
     void toggle_best_times() { set_table(TableType::BestTimes); }
 
     const kuski* spy_kuski();
@@ -174,6 +177,7 @@ class eol {
     }
     std::vector<finished_time> finished_times_;
     eol_table* cur_table;
+    eol_table help_table;
     eol_table players_online_table;
     eol_table battle_results_table;
     eol_table battle_queue_table;

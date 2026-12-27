@@ -1,5 +1,6 @@
 #include "eol/eol.h"
 #include "eol/console.h"
+#include "eol/help_table.h"
 #include "eol/settings.h"
 #include "eol/status_messages.h"
 #include "game/driver.h"
@@ -19,6 +20,8 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+
+eol* EolClient = nullptr;
 
 static tm local_tm(uint64_t unix_timestamp) {
     time_t t = static_cast<time_t>(unix_timestamp);
@@ -52,11 +55,13 @@ eol::eol()
       id(0),
       id2(0),
       cur_table(nullptr),
+      help_table("Help"),
       players_online_table("Players online"),
       battle_results_table("Battle results"),
       battle_queue_table("Battle queue"),
       finished_times_table("Finished times"),
       best_times_table("Best times") {
+    help_table.set_overflow(eol_table::Overflow::WrapGroups);
     players_online_table.add_column(100, eol_table::Align::Left);
     players_online_table.add_column(100, eol_table::Align::Right);
     battle_results_table.add_column(100, eol_table::Align::Left);
@@ -501,6 +506,12 @@ void eol::process(const battle_win_rec_download& rd) {
     }
 }
 
+void eol::process(const invalid_version& msg) {
+    EolSettings->set_play_offline(true);
+    disconnect();
+    StatusMessages->add(msg.message);
+}
+
 void eol::download_level(std::string_view name) {
     level_download_request req{};
     int size = std::min(name.size(), sizeof(req.level) - 1);
@@ -524,16 +535,22 @@ void eol::download_battle_level() {
     current_battle->download_requested = true;
 }
 
-void eol::enter_level(const char* level_name, const level* lev, EnterMode mode) {
-    struct enter_level el{.lev = lev, .name = level_name, .mode = mode};
+void eol::enter_level(const char* level_name, const level* lev, EnterMode mode, driver* driv1,
+                      driver* driv2) {
+    struct enter_level el{
+        .lev = lev, .name = level_name, .mode = mode, .driv1 = driv1, .driv2 = driv2};
     proto.send(el);
 
     if ((mode == EnterMode::Play || mode == EnterMode::Spy) && in_apple_battle()) {
         online_apple_battle.apply(*lev);
     }
+
+    if (cur_table == &help_table) {
+        help_table_text::sync_table(help_table);
+    }
 }
 
-void eol::record_apple_taken(int object_index, int num_apples) {
+void eol::record_apple_taken(motorst* mot, int object_index, int num_apples) {
     if (object_index < 0 || object_index >= MAX_OBJECTS) {
         LOG_ERROR("Calling record_apple_taken with invalid object index {}", object_index);
         return;
@@ -542,6 +559,7 @@ void eol::record_apple_taken(int object_index, int num_apples) {
     record_apple_for_apple_battle(object_index);
 
     proto.send(apple_taken{
+        .mot = mot,
         .apple_index = static_cast<uint8_t>(object_index),
         .num_apples = static_cast<uint32_t>(num_apples),
     });
@@ -624,6 +642,8 @@ eol_table* eol::table_for(TableType table) {
     switch (table) {
     case TableType::None:
         return nullptr;
+    case TableType::Help:
+        return &help_table;
     case TableType::PlayersOnline:
         return &players_online_table;
     case TableType::BattleResults:
@@ -646,6 +666,16 @@ void eol::select_table(TableType table) {
 
 void eol::set_table(TableType table) {
     select_table(cur_table == table_for(table) ? TableType::None : table);
+}
+
+void eol::cycle_help_table() {
+    if (cur_table != &help_table) {
+        select_table(TableType::Help);
+        help_table_text::reset(help_table);
+        return;
+    }
+    bool show = help_table_text::cycle(help_table);
+    select_table(show ? TableType::Help : TableType::None);
 }
 
 void eol::render_table(pic8& dest, abc8& title_font, abc8& data_font) const {

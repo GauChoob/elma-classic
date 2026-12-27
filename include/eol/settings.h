@@ -9,9 +9,14 @@
 class state;
 
 enum class MapAlignment { None, Left, Middle, Right };
+enum class HorizontalAlign { Left, Center, Right };
+enum class VerticalAlign { Top, Center, Bottom };
 enum class RendererType { Software, OpenGL };
 enum class FullscreenMode { Windowed, Fullscreen, FullscreenDesktop };
 enum class ChatVisibility { Shown, PublicHidden, Hidden };
+enum class AutoSaveReplay { Never, BestTime, TopTen, Finished };
+enum class CheckpointsEnabled { Never, OnlyLinear, BothIfLinear, Both };
+enum class CheckpointSpeed { Off, IfSpeedometer, On };
 
 template <typename T> struct Default {
     T value;
@@ -133,6 +138,7 @@ class eol_settings {
 
     Default<combo_scancode> show_others_key_{combo_scancode{DIK_NONE, DIK_F1}};
     Default<combo_scancode> shown_to_key_{combo_scancode{DIK_LSHIFT, DIK_F1}};
+    Default<combo_scancode> help_key_{combo_scancode{DIK_LCONTROL, DIK_F1}};
     Default<combo_scancode> spy_next_kuski_key_{combo_scancode{DIK_NONE, DIK_F2}};
     Default<combo_scancode> spy_prev_kuski_key_{combo_scancode{DIK_LSHIFT, DIK_F2}};
     Default<combo_scancode> battle_queue_key_{combo_scancode{DIK_NONE, DIK_F3}};
@@ -226,6 +232,16 @@ class eol_settings {
     Default<eol_table::Align> table_alignment_{eol_table::Align::Center};
     Default<ChatVisibility> chat_visibility_{ChatVisibility::Shown};
     Default<ShownTo> shown_to_{ShownTo::Everyone};
+    Default<AutoSaveReplay> automatically_save_replay_{AutoSaveReplay::Never};
+
+    Default<CheckpointsEnabled> checkpoints_enabled_{CheckpointsEnabled::BothIfLinear};
+    Default<VerticalAlign> checkpoint_table_vertical_pos_{VerticalAlign::Bottom};
+    Default<HorizontalAlign> checkpoint_table_horizontal_pos_{HorizontalAlign::Right};
+    Clamp<int> checkpoint_table_dx_{-10000, -10, 10000};
+    Clamp<int> checkpoint_table_dy_{-10000, 120, 10000};
+    Clamp<int> checkpoint_table_height_{24, 132, 10000};
+    Default<bool> checkpoint_table_diff_{true};
+    Default<CheckpointSpeed> checkpoint_table_speed_{CheckpointSpeed::IfSpeedometer};
 
   public:
     static void read_settings();
@@ -277,6 +293,7 @@ class eol_settings {
 
     DECLARE_SETTING(show_others_key);
     DECLARE_SETTING(shown_to_key);
+    DECLARE_SETTING(help_key);
     DECLARE_SETTING(spy_next_kuski_key);
     DECLARE_SETTING(spy_prev_kuski_key);
     DECLARE_SETTING(battle_queue_key);
@@ -370,6 +387,16 @@ class eol_settings {
     DECLARE_SETTING(table_alignment);
     DECLARE_SETTING(chat_visibility);
     DECLARE_SETTING_CUSTOM(shown_to);
+    DECLARE_SETTING(automatically_save_replay);
+
+    DECLARE_SETTING(checkpoints_enabled);
+    DECLARE_SETTING(checkpoint_table_vertical_pos);
+    DECLARE_SETTING(checkpoint_table_horizontal_pos);
+    DECLARE_SETTING(checkpoint_table_dx);
+    DECLARE_SETTING(checkpoint_table_dy);
+    DECLARE_SETTING(checkpoint_table_height);
+    DECLARE_SETTING(checkpoint_table_diff);
+    DECLARE_SETTING_CUSTOM(checkpoint_table_speed);
 };
 
 #undef SETTING_VALUE_TYPE
